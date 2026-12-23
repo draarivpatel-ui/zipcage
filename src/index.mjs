@@ -99,6 +99,8 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
 const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
+const ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
+const ZIP64_LOCATOR_LENGTH = 20;
 const UNICODE_PATH_EXTRA_ID = 0x7075;
 const EOCD_MIN_LENGTH = 22;
 const CENTRAL_FIXED_LENGTH = 46;
@@ -110,7 +112,7 @@ const FLAG_DATA_DESCRIPTOR = 0x0008;
 const FLAG_UTF8 = 0x0800;
 const UNSUPPORTED_FLAG_MASK = 0x0010 | 0x0020 | 0x0040 | 0x0080 | 0x0100 | 0x0200 | 0x0400 | 0x1000 | 0x2000 | 0x4000 | 0x8000;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/u;
-const RESERVED_DEVICE_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
+const RESERVED_DEVICE_RE = /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/;
 const DRIVE_RE = /^[A-Za-z]:/;
 const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const KNOWN_OPTION_KEYS = new Set([
@@ -130,7 +132,7 @@ const KNOWN_OPTION_KEYS = new Set([
   'rejectPolyglot',
   'overwrite'
 ]);
-const textDecoder = new TextDecoder('utf-8', { fatal: true });
+const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const CRC_TABLE = new Uint32Array(256);
 for (let index = 0; index < 256; index += 1) {
@@ -301,7 +303,7 @@ function decodeEntryName(bytes, utf8) {
   } catch {
     let fallback = '';
     try {
-      fallback = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      fallback = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(bytes);
     } catch {
       fallback = '';
     }
@@ -371,8 +373,10 @@ function locateEocd(buffer, rejectPolyglot) {
   const minimum = Math.max(0, buffer.length - (EOCD_MIN_LENGTH + UINT16_MAX));
   const exact = [];
   const trailing = [];
+  let last = -1;
   for (let offset = buffer.length - EOCD_MIN_LENGTH; offset >= minimum; offset -= 1) {
     if (readUInt32(buffer, offset) !== EOCD_SIGNATURE) continue;
+    if (last === -1) last = offset;
     const commentLength = readUInt16(buffer, offset + 20);
     const end = offset + EOCD_MIN_LENGTH + commentLength;
     if (end > buffer.length) continue;
@@ -380,15 +384,25 @@ function locateEocd(buffer, rejectPolyglot) {
     if (end === buffer.length) exact.push(candidate);
     else trailing.push(candidate);
   }
-  if (exact.length === 1) return { candidate: exact[0], ambiguous: !rejectPolyglot && trailing.length > 0 };
+  // Readers that search backwards stop at the last signature, so any later one
+  // sits inside the archive comment and would be picked instead.
+  if (exact.length === 1) {
+    return { candidate: exact[0], ambiguous: last !== exact[0].offset || (!rejectPolyglot && trailing.length > 0) };
+  }
   if (exact.length > 1) return { candidate: exact[0], ambiguous: true };
-  if (trailing.length === 1) return { candidate: trailing[0], ambiguous: false };
+  if (trailing.length === 1) return { candidate: trailing[0], ambiguous: last !== trailing[0].offset };
   if (trailing.length > 1) return { candidate: trailing[0], ambiguous: true };
   return null;
 }
 
 function canonicalPathKey(name) {
-  return name.normalize('NFC').toLowerCase();
+  // Lower, upper and lower again joins what Unicode case folding joins, such as
+  // sharp s and ss. Dotless i has its own fold and must not become a plain i.
+  return name
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\u0131]+/gu, (part) => part.toUpperCase().toLowerCase())
+    .normalize('NFC');
 }
 
 function pathStemAndDirectory(name) {
@@ -690,6 +704,12 @@ function verifyDataDescriptor(buffer, entry, centralDirectoryOffset, addFinding)
   }
 }
 
+// Java writes directory entries as a deflate stream with no output, 03 00.
+function isEmptyDeflate(buffer, entry) {
+  return entry.compressionMethod === METHOD_DEFLATE && entry.uncompressedSize === 0 && entry.compressedSize === 2 &&
+    entry.dataEnd === entry.dataOffset + 2 && entry.dataEnd <= buffer.length && readUInt16(buffer, entry.dataOffset) === 3;
+}
+
 function finalizeTotals(entries, archiveBytes) {
   let files = 0;
   let directories = 0;
@@ -915,6 +935,13 @@ export function inspectZipBuffer(input, options) {
     addFinding(CODE.ENTRY_LIMIT, 'entry count exceeds maxEntries', null, null);
   }
 
+  if (
+    eocd.offset >= ZIP64_LOCATOR_LENGTH &&
+    readUInt32(buffer, eocd.offset - ZIP64_LOCATOR_LENGTH) === ZIP64_LOCATOR_SIGNATURE
+  ) {
+    addFinding(CODE.UNSUPPORTED_ZIP64, 'a ZIP64 end of central directory locator is outside the supported scope', null, null);
+  }
+
   const centralDirectoryEnd = centralDirectoryOffset + centralDirectorySize;
   if (centralDirectoryEnd > eocd.offset) {
     addFinding(CODE.TRUNCATED, 'central directory extends beyond its end record', null, null);
@@ -982,10 +1009,13 @@ export function inspectZipBuffer(input, options) {
     validateEntryPath(entry, config, addFinding);
     entry.pathValidationFailed = findings.length !== pathFindingCount;
     validateUnixAttributes(entry, config, addFinding);
-    if (entry.directory && (entry.compressedSize !== 0 || entry.uncompressedSize !== 0)) {
+    verifyLocalRecord(buffer, entry, centralDirectoryOffset, addFinding);
+    if (entry.directory && (entry.compressedSize !== 0 || entry.uncompressedSize !== 0) && !isEmptyDeflate(buffer, entry)) {
       addFinding(CODE.MALFORMED_ZIP, 'directory entries must not carry compressed or uncompressed file data', entry.index, entry.name);
     }
-    verifyLocalRecord(buffer, entry, centralDirectoryOffset, addFinding);
+    if (entry.compressionMethod === METHOD_STORED && !entry.encrypted && entry.compressedSize !== entry.uncompressedSize) {
+      addFinding(CODE.SIZE_MISMATCH, 'stored entry compressed and uncompressed sizes differ', entry.index, entry.name);
+    }
     validateUnicodePathExtras(entry, centralExtra, entry.localExtraState, addFinding);
   }
 
@@ -1168,7 +1198,7 @@ async function lstatOrNull(target) {
     return await fs.lstat(target);
   } catch (error) {
     if (error && error.code === 'ENOENT') return null;
-    throw error;
+    throw extractionFailure(CODE.EXTRACTION_FAILED, 'could not inspect a destination path', target, error);
   }
 }
 

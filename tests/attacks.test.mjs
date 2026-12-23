@@ -736,7 +736,7 @@ test('an EOCD inside stored entry data is ambiguous when trailing polyglot bytes
 });
 
 test('incomplete EOCD-like bytes inside a valid comment do not invalidate the archive', () => {
-  const comment = Buffer.concat([Buffer.from('abcdef'), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(40)]);
+  const comment = Buffer.concat([Buffer.from('abcdef'), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(17)]);
   const report = inspectZipBuffer(zip([], { comment }));
   assert.equal(report.safe, true, JSON.stringify(report.findings));
 });
@@ -824,4 +824,47 @@ test('corrupt unsigned data descriptor compressed size is rejected', () => {
   const report = inspectZipBuffer(mutated);
   assert.equal(report.safe, false);
   assert.equal(hasFinding(report, CODE.HEADER_MISMATCH), true);
+});
+
+test('an end record inside an archive comment is ambiguous wherever the comment ends', () => {
+  for (const claimedCommentLength of [0, 500]) {
+    const comment = Buffer.alloc(48);
+    comment.writeUInt32LE(0x06054b50, 4);
+    comment.writeUInt16LE(claimedCommentLength, 24);
+    const archive = zip([{ name: 'a.txt', data: 'a' }], { comment });
+    for (const options of [undefined, { rejectPolyglot: false }]) {
+      const report = inspectZipBuffer(archive, options);
+      assert.equal(report.safe, false);
+      assert.equal(hasFinding(report, CODE.MALFORMED_ZIP), true);
+    }
+  }
+});
+
+test('a ZIP64 locator directly before the end record is rejected', () => {
+  const comment = Buffer.alloc(20);
+  comment.writeUInt32LE(0x07064b50, 0);
+  const report = single([{ name: 'a.txt', data: 'a', comment }]);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, CODE.UNSUPPORTED_ZIP64), true);
+});
+
+test('a stored entry with two different sizes is reported during inspection', () => {
+  const report = single([{ name: 'a.txt', data: 'abc', uncompressedSize: 2 }]);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, CODE.SIZE_MISMATCH), true);
+});
+
+test('a directory entry holding only an empty deflate stream is accepted', () => {
+  const report = single([{ name: 'META-INF/', data: '', method: 'deflate', dataDescriptor: true }]);
+  assert.equal(report.safe, true, JSON.stringify(report.findings));
+  const other = single([{ name: 'META-INF/', compressedData: Buffer.from([1, 2]), method: 'deflate' }]);
+  assert.equal(hasFinding(other, CODE.MALFORMED_ZIP), true);
+});
+
+test('a leading byte order mark stays part of the entry name', () => {
+  const report = single([{ name: '\ufeffa.txt', data: 'a' }, { name: 'a.txt', data: 'a' }]);
+  assert.equal(report.safe, true, JSON.stringify(report.findings));
+  assert.equal(report.entries[0].name, '\ufeffa.txt');
+  const marked = single([{ name: 'a.txt', data: 'a', centralExtra: unicodePathExtra('\ufeffa.txt', Buffer.from('a.txt')) }]);
+  assert.equal(hasFinding(marked, CODE.UNICODE_PATH_MISMATCH), true);
 });

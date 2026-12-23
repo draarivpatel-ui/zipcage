@@ -11,7 +11,7 @@ data ranges, encrypted or unsupported entries, and central-directory versus
 local-header parser differentials. It ships ESM, CommonJS and strict TypeScript
 definitions from one audited source of truth.
 
-- Zero runtime dependencies and zero devDependencies
+- Zero runtime dependencies
 - 468 deterministic tests verified live with `npm test`
 - ESM and CommonJS parity tested through package self-reference
 - Stored and Deflate extraction through `node:zlib.createInflateRaw`
@@ -174,7 +174,7 @@ the guard.
 | `allowSpecialFiles` | `false` | Permit FIFO, socket, device and unknown special types in reports. Extraction still refuses them. |
 | `allowSuidSgid` | `false` | Permit setuid or setgid bits in reports. Extraction never preserves them. |
 | `allowEncrypted` | `false` | Permit encrypted entries in reports. They cannot be read or extracted. |
-| `allowPrototypePollutingNames` | `false` | Permit exact `__proto__`, `constructor` and `prototype` path segments. |
+| `allowPrototypePollutingNames` | `false` | Permit `__proto__`, `constructor` and `prototype` path segments, which are otherwise rejected in any letter case. |
 | `caseInsensitiveDuplicates` | `true` | Reject case and Unicode-normalization-only duplicate paths. |
 | `rejectPolyglot` | `true` | Reject prepended, trailing and unaccounted interior bytes. |
 | `overwrite` | `false` | Permit extraction to replace existing regular files. Symlinks are never replaced. |
@@ -194,13 +194,15 @@ segments. The following are rejected:
 - Windows drive-relative and drive-absolute paths such as `C:evil` and `C:/evil`
 - Colons that can indicate drives or NTFS alternate data streams
 - NUL bytes and C0 or C1 control characters
-- Windows device names including `CON`, `PRN`, `AUX`, `NUL`, `COM1` through
-  `COM9` and `LPT1` through `LPT9`, with or without extensions
+- Windows device names including `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
+  `CONOUT$`, `COM1` through `COM9` and `LPT1` through `LPT9`, with or without
+  extensions
 - Segments ending in a dot or space, which Windows strips
 - Exact and case-insensitive duplicate normalized paths
 - Unicode normalization duplicate paths
 - File-versus-directory collisions such as `foo` and `foo/bar`
-- Exact `__proto__`, `constructor` and `prototype` segments by default
+- `__proto__`, `constructor` and `prototype` segments in any letter case by
+  default
 
 These rules are intentionally stricter than a minimum Linux-only extractor
 because archives are commonly extracted on macOS and Windows too.
@@ -270,8 +272,8 @@ and raw-deflate entries in the classic 32-bit ZIP format.
 
 ## Limitations
 
-- ZIP64 is intentionally unsupported. ZIP64 sentinel values and ZIP64 extra
-  fields are rejected.
+- ZIP64 is intentionally unsupported. ZIP64 sentinel values, extra fields and
+  end of central directory locators are rejected.
 - Multi-disk archives are unsupported and rejected.
 - Only stored method 0 and deflate method 8 are supported. Bzip2, LZMA, PPMd,
   zstd and other methods are rejected.
@@ -292,8 +294,9 @@ and raw-deflate entries in the classic 32-bit ZIP format.
   scan content at the application layer.
 - Symlink race protection is limited by portable Node.js filesystem APIs. Use a
   private empty target directory for hostile archives.
-- Digital signatures, archive extra data records and rare alignment padding are
-  treated as strict structural anomalies when polyglot rejection is enabled.
+- Digital signatures and padding that does not form a valid extra field are
+  always rejected. Archive extra data records and padding between records are
+  rejected when polyglot rejection is enabled.
 - Unicode Path extra fields that carry a different name from the primary ZIP
   filename are rejected. Archives that depend on that replacement behavior are
   outside the supported extraction scope because unzip implementations differ.

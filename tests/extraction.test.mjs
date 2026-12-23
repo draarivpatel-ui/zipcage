@@ -365,3 +365,15 @@ test('multi-file extraction preserves central-directory order', async () => {
     assert.deepEqual(result.files.map((file) => file.name), ['z.txt', 'a.txt', 'm.txt']);
   });
 });
+
+test('a name the filesystem cannot hold fails with a ZipCageError', async () => {
+  await withTempDir(async (directory) => {
+    for (const name of ['x'.repeat(300), 'x'.repeat(300) + '/a.txt']) {
+      await assert.rejects(extractZipBuffer(validZip([{ name, data: 'x' }]), directory), (error) => {
+        assert.equal(error.name, 'ZipCageError');
+        assert.equal(error.code, CODE.EXTRACTION_FAILED);
+        return true;
+      });
+    }
+  });
+});

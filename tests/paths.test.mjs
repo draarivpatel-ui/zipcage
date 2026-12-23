@@ -365,3 +365,24 @@ test('case-insensitive file-directory collision is rejected', () => {
   assert.equal(report.safe, false);
   assert.equal(hasFinding(report, CODE.FILE_DIRECTORY_COLLISION), true);
 });
+
+test('names that a case-insensitive filesystem folds together are duplicates', () => {
+  for (const [left, right] of [
+    ['\u03a3', '\u03c2'], ['\u0391\u03a3', '\u03b1\u03c3'], ['\u017f.txt', 's.txt'],
+    ['\u00df', 'ss'], ['\u1e9e', '\u00df'], ['\ufb01.txt', 'fi.txt'], ['\u00b5', '\u03bc']
+  ]) {
+    const report = inspectZipBuffer(zip([{ name: left, data: '1' }, { name: right, data: '2' }]));
+    assert.equal(hasFinding(report, CODE.DUPLICATE_PATH), true, left + ' and ' + right);
+  }
+});
+
+test('a dotless i and a dotted i stay different names', () => {
+  const report = inspectZipBuffer(zip([{ name: 'kap\u0131.txt', data: '1' }, { name: 'kapi.txt', data: '2' }]));
+  assert.equal(report.safe, true, JSON.stringify(report.findings));
+});
+
+test('superscript port numbers and console device names are reserved', () => {
+  for (const name of ['COM\u00b9', 'com\u00b2.txt', 'LPT\u00b3', 'CONIN$', 'conout$.txt', 'a/CONIN$']) {
+    assert.equal(hasFinding(reportForName(name), CODE.RESERVED_NAME), true, name);
+  }
+});

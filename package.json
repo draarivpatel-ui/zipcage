@@ -1,6 +1,6 @@
 {
   "name": "zipcage",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Zero-dependency CWE-22, CWE-409, symlink and parser-differential ZIP security inspection and safe extraction for Node.js",
   "repository": {
     "type": "git",

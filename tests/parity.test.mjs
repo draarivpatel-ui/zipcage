@@ -98,7 +98,7 @@ test('generated CommonJS file carries the generator marker', async () => {
 test('package manifest declares clean dual-module packaging', async () => {
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'zipcage');
-  assert.equal(pkg.version, '1.0.0');
+  assert.equal(pkg.version, '1.0.2');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.main, './cjs/index.cjs');
   assert.equal(pkg.module, './src/index.mjs');

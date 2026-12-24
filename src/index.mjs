@@ -333,7 +333,7 @@ function extraFieldState(extra) {
   return { malformed, zip64, unicodePaths };
 }
 
-function validateUnicodePathExtra(entry, field, location, addFinding) {
+function validateUnicodePathExtra(entry, field, nameCrc, location, addFinding) {
   if (field.length < 5) {
     addFinding(CODE.MALFORMED_ZIP, 'Unicode path extra field in the ' + location + ' is truncated', entry.index, entry.name);
     return;
@@ -342,7 +342,7 @@ function validateUnicodePathExtra(entry, field, location, addFinding) {
     addFinding(CODE.MALFORMED_ZIP, 'Unicode path extra field in the ' + location + ' has an unsupported version', entry.index, entry.name);
     return;
   }
-  if (readUInt32(field, 1) !== crc32(entry.nameBytes)) {
+  if (readUInt32(field, 1) !== nameCrc) {
     addFinding(CODE.UNICODE_PATH_MISMATCH, 'Unicode path extra field checksum does not match the primary filename bytes', entry.index, entry.name);
   }
   let unicodeName;
@@ -358,13 +358,16 @@ function validateUnicodePathExtra(entry, field, location, addFinding) {
 }
 
 function validateUnicodePathExtras(entry, centralState, localState, addFinding) {
+  // Hash the name once. Thousands of these fields fit next to a 64 KB name.
+  let nameCrc = null;
   for (const [location, state] of [['central directory', centralState], ['local file header', localState]]) {
     if (!state) continue;
     if (state.unicodePaths.length > 1) {
       addFinding(CODE.MALFORMED_ZIP, 'duplicate Unicode path extra fields in the ' + location + ' are ambiguous', entry.index, entry.name);
     }
     for (const field of state.unicodePaths) {
-      validateUnicodePathExtra(entry, field, location, addFinding);
+      if (nameCrc === null) nameCrc = crc32(entry.nameBytes);
+      validateUnicodePathExtra(entry, field, nameCrc, location, addFinding);
     }
   }
 }

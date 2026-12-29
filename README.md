@@ -12,7 +12,7 @@ local-header parser differentials. It ships ESM, CommonJS and strict TypeScript
 definitions from one audited source of truth.
 
 - Zero runtime dependencies
-- 468 deterministic tests verified live with `npm test`
+- 471 deterministic tests verified live with `npm test`
 - ESM and CommonJS parity tested through package self-reference
 - Stored and Deflate extraction through `node:zlib.createInflateRaw`
 - Hard byte-counting output caps that do not trust header sizes

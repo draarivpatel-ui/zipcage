@@ -98,14 +98,17 @@ test('generated CommonJS file carries the generator marker', async () => {
 test('package manifest declares clean dual-module packaging', async () => {
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'zipcage');
-  assert.equal(pkg.version, '1.0.2');
+  assert.equal(pkg.version, '1.0.3');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.main, './cjs/index.cjs');
   assert.equal(pkg.module, './src/index.mjs');
   assert.equal(pkg.types, './types/index.d.ts');
   assert.equal(pkg.exports['.'].types, './types/index.d.ts');
-  assert.equal(pkg.exports['.'].import, './src/index.mjs');
-  assert.equal(pkg.exports['.'].require, './cjs/index.cjs');
+  assert.equal(pkg.exports['.'].import.types, './types/index.d.ts');
+  assert.equal(pkg.exports['.'].import.default, './src/index.mjs');
+  assert.equal(pkg.exports['.'].require.types, './types/index.d.cts');
+  assert.equal(pkg.exports['.'].require.default, './cjs/index.cjs');
+  assert.equal(pkg.exports['.'].default, './src/index.mjs');
   assert.deepEqual(pkg.dependencies, {});
   assert.deepEqual(pkg.devDependencies, { 'fast-check': '4.10.3' });
   assert.equal(pkg.sideEffects, false);
